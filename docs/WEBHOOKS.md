@@ -11,10 +11,10 @@ remains pending. It is not a distributed queue or a complete PR stewardship daem
 
 ## Install and prepare
 
-From the trusted checkout, install the optional HTTP server:
+Install the pinned release with the optional HTTP server:
 
 ```sh
-python -m pip install '.[webhook]'
+python -m pip install 'harness4[webhook] @ https://github.com/YangZhongqiHealth/harness4/releases/download/v0.6.0a0/harness4-0.6.0a0-py3-none-any.whl'
 h4 webhook --help
 ```
 

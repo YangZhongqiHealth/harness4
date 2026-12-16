@@ -7,7 +7,7 @@ for a first review; use a GitHub App for an automated deployment. The offline
 
 ## First review using an existing GitHub login
 
-Install the trusted checkout using the README. Install GitHub CLI separately and
+Install the pinned release using the README. Install GitHub CLI separately and
 sign in to github.com. The explicit `--use-gh` option reuses its credentials without
 asking you to copy a token into another environment variable. It follows gh's
 credential resolution, including any GH_TOKEN/GITHUB_TOKEN environment override.
@@ -47,7 +47,7 @@ is optional only when that server permits unauthenticated access.
 Install the optional App signing library, plus the HTTP server if using webhooks:
 
 ```sh
-python -m pip install '.[github-app,webhook]'
+python -m pip install 'harness4[github-app,webhook] @ https://github.com/YangZhongqiHealth/harness4/releases/download/v0.6.0a0/harness4-0.6.0a0-py3-none-any.whl'
 ```
 
 Register an App in [GitHub's App settings](https://github.com/settings/apps/new).

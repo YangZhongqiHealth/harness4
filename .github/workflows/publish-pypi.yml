@@ -1,0 +1,87 @@
+name: Publish to PyPI
+# Explicit dispatch supports the first release after account-side setup. Releases
+# created with GITHUB_TOKEN do not trigger other release-event workflows.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tested GitHub Release tag, e.g. v0.6.0a0'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+jobs:
+  fetch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Download published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+          gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft == false' | grep -qx true
+          gh release download "$RELEASE_TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+          cd dist
+          sha256sum --check SHA256SUMS
+      - name: Match package metadata to the requested version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          python - <<'PYTHON'
+          from email.parser import BytesParser
+          import os
+          from pathlib import Path
+          import tarfile
+          import zipfile
+          version = os.environ["RELEASE_TAG"][1:]
+          stem = f"harness4-{version}"
+          wheel = Path("dist") / f"{stem}-py3-none-any.whl"
+          source = Path("dist") / f"{stem}.tar.gz"
+          assert sorted(Path("dist").iterdir()) == sorted([wheel, source, Path("dist/SHA256SUMS")])
+          with zipfile.ZipFile(wheel) as archive:
+              wheel_metadata = archive.read(f"{stem}.dist-info/METADATA")
+          with tarfile.open(source) as archive:
+              source_metadata = archive.extractfile(f"{stem}/PKG-INFO").read()
+          for data in (wheel_metadata, source_metadata):
+              metadata = BytesParser().parsebytes(data)
+              assert metadata["Name"] == "harness4"
+              assert metadata["Version"] == version
+          PYTHON
+      - run: python -m pip install twine
+      - run: python -m twine check --strict dist/*.whl dist/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pypi-distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+  publish:
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/harness4
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pypi-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          attestations: true

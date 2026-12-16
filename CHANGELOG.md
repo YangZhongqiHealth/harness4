@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0a0 — 2026-12-15
+
+- Add tested GitHub Release distribution, checksums and versioned release notes.
+- Prepare isolated PyPI Trusted Publishing; account-side binding is required before publication.
+
 - Reject consumed learning cohorts before model calls, with freshness checks in
   planning and durable zero-inference rejection receipts.
 - Preserve individual queue attempt receipts across retry and crash recovery;

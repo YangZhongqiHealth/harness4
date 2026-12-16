@@ -73,11 +73,9 @@ Requires Python 3.11+ and Git; commands below use a macOS/Linux shell.
 Linux is covered by CI; Windows setup is not yet CI-qualified.
 
 ```sh
-git clone https://github.com/YangZhongqiHealth/harness4.git
-cd harness4
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install .
+python -m pip install 'https://github.com/YangZhongqiHealth/harness4/releases/download/v0.6.0a0/harness4-0.6.0a0-py3-none-any.whl'
 h4 --version
 h4 demo
 ```
@@ -100,7 +98,9 @@ bug; rollback restores the original behavior. Model replies are scripted, while
 storage, evaluation gates, approval, activation and rollback use the real lifecycle.
 The demo verifies the mechanism; it does not measure live model improvement.
 
-Install from this checkout; there is no PyPI release yet.
+Install the pinned alpha wheel above, or clone the repository and run
+`python -m pip install .` for development. There is no PyPI release yet.
+[Release notes and downloads](https://github.com/YangZhongqiHealth/harness4/releases/tag/v0.6.0a0) · [Publishing guide](docs/RELEASING.md).
 [Installation help and troubleshooting →](docs/TROUBLESHOOTING.md)
 
 ## What self-improvement looks like
@@ -264,6 +264,8 @@ Help turn the tested alpha into a qualified tool for real repositories:
 - **Strengthen recovery:** add cases for interrupted writes, stale PRs and incorrect feedback.
 
 ```sh
+git clone https://github.com/YangZhongqiHealth/harness4.git
+cd harness4
 python -m pip install -e '.[dev,webhook,github-app]'
 python -m pytest -q
 ```
