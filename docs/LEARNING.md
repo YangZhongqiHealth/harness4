@@ -101,14 +101,22 @@ IDs and split names never enter model review requests.
 
 ```sh
 h4 learning dataset --state-dir /trusted/state/learning --manifest /trusted/cohort.json
+h4 learning plan --state-dir /trusted/state/learning --dataset DATASET_HASH \
+  --protocol examples/learning-protocol.json
 h4 learning run --state-dir /trusted/state/learning --dataset DATASET_HASH \
   --protocol examples/learning-protocol.json --live
 ```
 
+`plan` inspects evidence counts, the full call budget and release-cohort freshness
+without inference or cohort consumption. Previously consumed source groups or input
+fingerprints block the plan. A repeated run records an inconclusive receipt with
+zero model calls, rather than paying for search before discovering the reused cohort. It does not authorize activation.
+
 `--live` explicitly enables inference, potentially with provider charges. The example
-protocol permits one candidate and 1,000 calls. The worst-case plan is
+protocol permits up to three candidates and 1,000 calls. The worst-case plan is
 `2 * dev_cases * (1 + max_candidates) + max_candidates + 4 * release_cases`.
-Two development cases and 200 release cases with one candidate require 809 calls.
+Two development cases and 200 release cases with three candidates reserve 819 calls.
+Setting `max_candidates` to one reserves 809 calls and disables multi-step search.
 Insufficient group counts or call budget stop before inference. Each review uses two
 passes. Attempts, including failed requests, consume the call allowance; there are
 no automatic retries. Wall time and per-call output tokens are bounded.
@@ -199,3 +207,13 @@ There is no silent background training, automatic activation, weight training or
 unrestricted self-editing. No live quality improvement has yet been measured. The
 HTTP/SQLite integration tests use synthetic model and GitHub responses, including a
 202-case production-gate fixture; they establish implementation behavior only.
+
+
+## Recursive candidate search
+
+The `pareto-reflection-v2` optimizer retains complementary development pass vectors,
+selects parents from that frontier, reflects on their actual failed reviews and records
+parent/child lineage. Exact duplicate checklists skip redundant development rollouts.
+Final candidate selection uses development evidence only. The release evaluator and
+human activation authority stay fixed. See the [research and design](research/2026-12-15-frontier-learning.md).
+This is bounded recursive checklist learning, with live quality gains still unmeasured.

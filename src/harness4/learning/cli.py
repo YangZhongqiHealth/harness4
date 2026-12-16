@@ -6,7 +6,7 @@ from pathlib import Path
 from ..adapters.sqlite_state import StoreFailure
 from ..model_contracts import strict_object
 from .contracts import Profile, Feedback, Label, Dataset, Protocol
-from .engine import run_cycle
+from .engine import plan_cycle, run_cycle
 from .provider import LiveBackend
 from .store import LearningStore, LearningError, encode
 
@@ -14,7 +14,7 @@ from .store import LearningStore, LearningError, encode
 def add_parser(commands):
     learning = commands.add_parser('learning', help='Verify, activate and roll back learned review policies.')
     actions = learning.add_subparsers(dest='learning_action', required=True)
-    for name in ('init', 'feedback', 'dataset', 'run', 'status', 'inspect', 'approve', 'promote', 'rollback', 'retract', 'demo'):
+    for name in ('init', 'feedback', 'dataset', 'plan', 'run', 'status', 'inspect', 'approve', 'promote', 'rollback', 'retract', 'demo'):
         cmd = actions.add_parser(name)
         cmd.add_argument('--state-dir', type=Path, required=True)
         if name == 'init':
@@ -29,11 +29,12 @@ def add_parser(commands):
             cmd.add_argument('--consent', action='store_true', required=True)
         elif name == 'dataset':
             cmd.add_argument('--manifest', type=Path, required=True)
-        elif name == 'run':
+        elif name in ('plan', 'run'):
             cmd.add_argument('--dataset', required=True)
             cmd.add_argument('--protocol', type=Path, required=True)
-            cmd.add_argument('--live', action='store_true', required=True, help='Authorize paid calls within the supplied protocol budget.')
-            cmd.add_argument('--key-env', default='H4_MODEL_KEY')
+            if name == 'run':
+                cmd.add_argument('--live', action='store_true', required=True, help='Authorize paid calls within the supplied protocol budget.')
+                cmd.add_argument('--key-env', default='H4_MODEL_KEY')
         elif name == 'inspect':
             cmd.add_argument('--id', required=True)
             cmd.add_argument('--kind', choices=['report', 'policy', 'candidate'], default='report')
@@ -84,6 +85,8 @@ async def execute(args):
             if action == 'run':
                 return await run_cycle(store, args.dataset, read(args.protocol, Protocol),
                                        LiveBackend(store.profile(), key_env=args.key_env))
+            if action == 'plan':
+                return plan_cycle(store, args.dataset, read(args.protocol, Protocol))
             if action == 'status':
                 return store.status()
             if action == 'inspect':

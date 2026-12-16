@@ -21,9 +21,18 @@ class GitHub:
         self.repo, self.key_env, self.transport = repo, key_env, transport
 
     async def request(self, method: str, path: str, body=None, *, params=None):
+        return await self._request(method, path, body, params=params, token=await self.token())
+
+    async def token(self):
         token = os.environ.get(self.key_env)
         if not token:
             raise GitHubFailure('GitHub credential environment variable is empty.')
+        return token
+
+    async def actor(self):
+        return await self.request('GET', '/user')
+
+    async def _request(self, method: str, path: str, body=None, *, params=None, token):
         if (not path.startswith('/') or path.startswith('//') or '\\' in path or '?' in path or '#' in path
                 or any(part in ('.', '..') for part in unquote(path).split('/'))):
             raise GitHubFailure('Invalid API path.')
@@ -67,3 +76,35 @@ class GitHub:
 
 def segment(value: str) -> str:
     return quote(value, safe='')
+
+
+class GitHubCLI(GitHub):
+    """Explicitly reuse the operator's trusted gh login; never print its token."""
+    async def token(self):
+        if getattr(self, '_gh_token', None):
+            return self._gh_token
+        process = None
+        try:
+            async with asyncio.timeout(10):
+                process = await asyncio.create_subprocess_exec('gh', 'auth', 'token', '--hostname', 'github.com',
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                raw = bytearray()
+                while True:
+                    chunk = await process.stdout.read(min(4096, 16_001 - len(raw)))
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+                    if len(raw) > 16_000:
+                        raise ValueError('Oversized credential.')
+                await process.wait()
+                token = raw.decode('utf-8').strip()
+                if process.returncode != 0 or not token or any(c.isspace() for c in token):
+                    raise ValueError('Invalid credential.')
+                self._gh_token = token
+                return token
+        except (OSError, ValueError, TimeoutError):
+            raise GitHubFailure('GitHub CLI authentication failed. Install gh and run gh auth login for github.com, then retry.') from None
+        finally:
+            if process is not None and process.returncode is None:
+                process.kill()
+                await process.wait()

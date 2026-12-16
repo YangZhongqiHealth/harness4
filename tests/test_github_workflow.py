@@ -123,7 +123,7 @@ def server(monkeypatch):
     return Server()
 
 
-def run(tmp_path, server, script, *, config=None, write=True, approve=True, polls=1, reconcile=False):
+def run(tmp_path, server, script, *, config=None, write=True, approve=True, polls=1, reconcile=False, expected_revision=None):
     calls = []
     async def model(system, payload):
         calls.append((system, payload))
@@ -140,7 +140,7 @@ def run(tmp_path, server, script, *, config=None, write=True, approve=True, poll
                 return await run_workflow(GitHub(p.repository, key_env='WRITER', transport=transport), p, 1,
                     model, journal, write=write, approve=approve,
                     approver=GitHub(p.repository, key_env='APPROVER', transport=transport),
-                    check_polls=polls, poll_seconds=0, reconcile=reconcile)
+                    check_polls=polls, poll_seconds=0, reconcile=reconcile, expected_revision=expected_revision)
             finally:
                 await journal.close()
     result = asyncio.run(execute())
@@ -459,3 +459,88 @@ def test_operator_dismissal_reconciles_failed_approval_before_new_revision(tmp_p
     server.drop = None
     assert run(tmp_path, server, [], reconcile=True)[0]['status'] == 'reconciled'
     assert run(tmp_path, server, [CLEAN, CLEAN])[0]['status'] == 'approved'
+
+
+@pytest.mark.parametrize('source,line', [('', 1), ('value = 1\vhidden\u2028text\n', 2)])
+def test_nonexistent_git_line_blocks_before_writes(tmp_path, server, source, line):
+    server.source = source
+    bad = json.loads(BUG)
+    bad['findings'][0]['line'] = line
+    with pytest.raises(GitHubFailure, match='outside the source file'):
+        run(tmp_path, server, [json.dumps(bad)])
+    assert server.writes == []
+
+
+@pytest.mark.parametrize('expected', [(C, B), (A, C)])
+def test_queued_revision_must_match_before_model_calls(tmp_path, server, expected):
+    result, calls = run(tmp_path, server, [], write=False, approve=False, expected_revision=expected)
+    assert result['status'] == 'stale'
+    assert not calls and not server.writes
+
+
+@pytest.mark.parametrize('pending_first', [False, True])
+def test_webhook_queue_worker_uses_real_coordinator_and_journal(tmp_path, server, monkeypatch, pending_first):
+    import hashlib
+    import hmac
+    from harness4.cli import parser
+    from harness4.contracts import UsageSummary
+    from harness4.webhook import WebhookApp, WebhookQueue
+    from harness4.webhook_cli import work
+    p = policy()
+    path = tmp_path / 'policy.json'
+    path.write_text(p.model_dump_json())
+    queue_dir, state_dir = tmp_path / 'queue', tmp_path / 'state'
+    secret = b'test-webhook-secret-at-least-32-bytes'
+    app = WebhookApp(p, queue_dir, secret)
+    value = {'action': 'opened', 'number': 1, 'repository': {'full_name': p.repository},
+             'pull_request': {'number': 1, 'state': 'open', 'draft': False,
+                'head': {'sha': A, 'ref': 'fix', 'repo': {'full_name': p.repository}},
+                'base': {'sha': B, 'ref': 'main', 'repo': {'full_name': p.repository}}}}
+    body = json.dumps(value).encode()
+    signed = {'x-hub-signature-256': 'sha256=' + hmac.new(secret, body, hashlib.sha256).hexdigest(),
+              'x-github-delivery': 'integration-1', 'x-github-event': 'pull_request', 'content-type': 'application/json'}
+    args = parser().parse_args(['webhook', 'work', '--policy', str(path), '--queue-dir', str(queue_dir),
+        '--state-dir', str(state_dir), '--model', 'fixture', '--base-url', 'https://example.invalid/v1',
+        '--github-key-env', 'WRITER', '--approval-key-env', 'APPROVER', '--write', '--approve', '--poll-seconds', '0'])
+    transport = httpx.MockTransport(server.handler)
+    monkeypatch.setattr('harness4.github_cli.GitHub', lambda repo, key_env: GitHub(repo, key_env=key_env, transport=transport))
+    replies = [BUG, CLEAN, FIX, CLEAN, CLEAN] + ([CLEAN, CLEAN] if pending_first else [])
+    if pending_first:
+        server.check_state = 'pending'
+    async def complete(**kwargs):
+        return replies.pop(0), UsageSummary(input_tokens=10, output_tokens=10)
+    monkeypatch.setattr('harness4.github_cli.complete', complete)
+    async def execute():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            accepted = await client.post('/webhooks/github', content=body, headers=signed)
+            assert accepted.status_code == 202
+            outcome = await work(args)
+            if pending_first:
+                assert outcome['processed'][0]['status'] == 'waiting_checks'
+                server.check_state = 'success'
+                ci_body = json.dumps({'action': 'completed', 'repository': {'full_name': p.repository},
+                    'check_run': {'name': 'tests', 'head_sha': C, 'app': {'id': 123}}}).encode()
+                ci_headers = {**signed, 'x-github-event': 'check_run', 'x-github-delivery': 'ci-completed',
+                    'x-hub-signature-256': 'sha256=' + hmac.new(secret, ci_body, hashlib.sha256).hexdigest()}
+                assert (await client.post('/webhooks/github', content=ci_body, headers=ci_headers)).json()['status'] == 'resumed'
+                outcome = await work(args)
+            assert outcome['processed'][0]['status'] == 'completed'
+            writes = len(server.writes)
+            duplicate = await client.post('/webhooks/github', content=body, headers=signed)
+            assert duplicate.json()['status'] == 'duplicate'
+            assert (await work(args))['attempted_jobs'] == 0
+            assert len(server.writes) == writes
+            value['pull_request']['head']['sha'] = C
+            repaired_body = json.dumps(value).encode()
+            repaired_headers = {**signed, 'x-github-delivery': 'integration-2',
+                'x-hub-signature-256': 'sha256=' + hmac.new(secret, repaired_body, hashlib.sha256).hexdigest()}
+            repaired = await client.post('/webhooks/github', content=repaired_body, headers=repaired_headers)
+            assert repaired.json()['status'] == 'duplicate'
+            assert (await work(args))['attempted_jobs'] == 0
+        with WebhookQueue(queue_dir, p) as queue:
+            row = next(row for row in queue.inspect()['jobs'] if row['outcome']['status'] == 'approved')
+            assert row['outcome']['status'] == 'approved'
+            assert row['outcome']['artifact']['digest'].startswith('sha256:')
+    asyncio.run(execute())
+    assert server.head == C and not replies
+    assert any(body and body.get('event') == 'APPROVE' for _, _, body in server.writes)

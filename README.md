@@ -55,7 +55,9 @@ Harness4 never merges the PR.
 
 **Between reviews:** curate verified feedback → propose a checklist → evaluate it
 against the current version → approve and activate, or keep the current version.
-Learning runs when you request it. [Detailed workflow diagrams →](docs/WORKFLOWS.md)
+Learning runs when you request it. Recursive candidate search retains complementary
+development behaviors, reflects on the selected parent’s failures and avoids duplicate
+evaluations; final release data stays separate. [Search design and research](docs/research/2026-12-15-frontier-learning.md). [Detailed workflow diagrams →](docs/WORKFLOWS.md)
 
 ## Quickstart
 
@@ -63,7 +65,7 @@ Learning runs when you request it. [Detailed workflow diagrams →](docs/WORKFLO
 |---|---|---|
 | **Offline demo** below | Python and Git | Inspect evaluation, activation and rollback without credentials. |
 | [Local review](#review-a-local-change) | A committed change; model credentials for AI review | An advisory JSON report, with no repository writes. |
-| [GitHub PR](#review-a-github-pr-then-opt-into-writes) | Operator policy, GitHub user token and model endpoint | Start read-only; opt into bounded writes later. |
+| [GitHub PR](#review-a-github-pr-then-opt-into-writes) | Operator policy, GitHub App/gh login/token and model endpoint | Start read-only; opt into bounded writes later. |
 
 
 **Try the learning loop without API keys, GitHub credentials or remote writes.**
@@ -77,7 +79,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install .
 h4 --version
-python examples/learning_demo.py
+h4 demo
 ```
 
 The demo evaluates a candidate checklist, approves and activates it, runs a fresh
@@ -153,8 +155,25 @@ Model calls send code to the selected endpoint and may incur charges.
 
 ### Review a GitHub PR, then opt into writes
 
-Follow the [GitHub setup guide](docs/GITHUB_WORKFLOW.md) to create an operator-owned
-policy and configure `H4_GITHUB_TOKEN` and `H4_MODEL_KEY`:
+Use your existing GitHub CLI login for a first review; `connect-github` discovers
+real CI check names and App IDs and creates a private observation-only policy:
+
+```sh
+gh auth login --hostname github.com
+mkdir -p "$HOME/.config/harness4"
+h4 connect-github --use-gh --repository OWNER/REPO --pr 42 \
+  --output "$HOME/.config/harness4/policy.json"
+h4 ship-github --use-gh --policy "$HOME/.config/harness4/policy.json" --pr 42 \
+  --state-dir "$HOME/.local/state/harness4/github" \
+  --model YOUR_MODEL --base-url https://YOUR_PROVIDER/v1
+```
+
+Replace the repository/PR and model endpoint; set `H4_MODEL_KEY` through your
+secret manager if required. The review calls the model and may cost money.
+Setup never overwrites existing policy; inspect optional/experimental CI checks
+before adoption. For automation, use **short-lived repository-scoped GitHub App
+credentials** via `--github-app-config`. See [GitHub connection and App setup](docs/GITHUB_APP.md).
+The environment-token deployment remains supported:
 
 ```sh
 h4 ship-github --policy /trusted/project-policy.json --pr 42 \
@@ -166,8 +185,11 @@ h4 ship-github --policy /trusted/project-policy.json --pr 42 \
 |---|---|---|
 | Observe | Command above | Review and report; no GitHub writes. |
 | Review + repair | Add `--write`, with matching policy grants | Post reviews and make bounded repair commits, then review again. |
-| Approval | Also add `--approve`, configure a separate user credential and required branch protection | Approve only when review, CI and policy gates pass. |
+| Approval | Also add `--approve`, configure a separate user/App credential and required branch protection | Approve only when review, CI and policy gates pass. |
 | Learned guidance | Initialize a learning store, then add `--learning-dir /trusted/state/learning` | Pin the active checklist and record review episodes. |
+
+For event-driven operation, use the [signed webhook receiver and worker](docs/WEBHOOKS.md).
+It defaults to observation and retains the same write/approval gates.
 
 Use separate directories for learning state and the write journal. Recording episodes
 does not start training: curate verified labels and explicitly run evaluation,
@@ -202,12 +224,13 @@ Anthropic's internal systems. Harness4 is independent and unaffiliated with Anth
 
 ## Project status
 
-**0.6.0a0 · Alpha · 290 automated tests · CI on Python 3.11–3.13**
+**0.6.0a0 · Alpha · 421 automated tests · CI on Python 3.11–3.13**
 
 | Available now | Next milestones |
 |---|---|
 | Local review and opt-in GitHub review → repair → approval | Live-provider and real-PR qualification |
-| Durable write records and reconciliation | GitHub App onboarding and webhooks |
+| Signed webhook intake, durable queue and bounded worker | Multi-host coordination |
+| Durable write records and reconciliation | Live App/provider qualification and independent quality evidence |
 | Checklist proposal, evaluation, activation and rollback | Independently labeled quality and learning benchmarks |
 | Revision-bound feedback and dependent-policy revocation | Independent finding verification and isolated CI/conflict repair |
 
@@ -217,7 +240,7 @@ branch protection. The coordinator does not execute PR code; testing runs in you
 separately configured CI. It trusts its local OS owner and is not an execution sandbox.
 
 [Validation evidence](tests/VALIDATION.md) · [Implementation status](docs/STATUS.md) ·
-[Product roadmap](docs/ROADMAP.md)
+[Product roadmap](docs/ROADMAP.md) · [Readiness review](docs/research/2026-11-27-readiness.md)
 
 ## Before enabling writes
 
@@ -241,7 +264,7 @@ Help turn the tested alpha into a qualified tool for real repositories:
 - **Strengthen recovery:** add cases for interrupted writes, stale PRs and incorrect feedback.
 
 ```sh
-python -m pip install -e '.[dev]'
+python -m pip install -e '.[dev,webhook,github-app]'
 python -m pytest -q
 ```
 
@@ -251,6 +274,6 @@ Keep ordinary tests credential-free and shared examples free of secrets and priv
 
 ## Documentation
 
-- **Use:** [Troubleshooting](docs/TROUBLESHOOTING.md) · [Local review](docs/LOCAL_REVIEW.md) · [GitHub setup and recovery](docs/GITHUB_WORKFLOW.md) · [Learning](docs/LEARNING.md)
+- **Use:** [Setup and operations](docs/OPERATIONS.md) · [GitHub connection](docs/GITHUB_APP.md) · [Webhooks](docs/WEBHOOKS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Local review](docs/LOCAL_REVIEW.md) · [GitHub setup and recovery](docs/GITHUB_WORKFLOW.md) · [Learning](docs/LEARNING.md)
 - **Understand:** [Workflow diagrams](docs/WORKFLOWS.md) · [Architecture](docs/DESIGN.md) · [Learning research](docs/research/2026-11-25-learning.md)
 - **Integrate:** [Provider contract](docs/PROVIDERS.md) · [Persistence](docs/PERSISTENCE.md) · [Read-only Actions example](examples/ship-observe.yml)

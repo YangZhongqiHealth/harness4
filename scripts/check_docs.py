@@ -19,7 +19,7 @@ def anchors(text):
 
 
 def main():
-    names = subprocess.check_output(['git', 'ls-files', '-z', '*.md'], cwd=ROOT).decode().split('\0')
+    names = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '*.md'], cwd=ROOT).decode().split('\0')
     errors = []
     for name in filter(None, names):
         source = ROOT / name

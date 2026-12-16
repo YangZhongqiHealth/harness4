@@ -14,7 +14,9 @@ qualification is still pending. It is not a complete Claude Ship replacement yet
 Install Harness4 using the repository README. Put the installed package, policy and
 persistent state outside the PR checkout. Run only trusted Harness4 code.
 
-Copy `examples/github-policy.json` into an operator-owned location, for example
+Use `h4 setup-github` and `h4 preflight` from the [operations guide](OPERATIONS.md)
+for validated observation-only setup. Alternatively, copy `examples/github-policy.json`
+into an operator-owned location, for example
 `/opt/harness4/policies/project.json`, and replace:
 
 - `repository`: the exact `owner/repository` that Harness4 may access.
@@ -47,8 +49,9 @@ Set credentials through your secret manager or environment:
   Pull requests write access, permission to submit/dismiss reviews, and relevant
   read access. This user must not be the PR author. Only needed for approval.
 
-The current CLI uses user tokens (`GET /user`); installation-token GitHub Apps are
-not yet supported. `gh auth login` alone does not populate these environment variables.
+The CLI supports repository-scoped App installation tokens via `--github-app-config`
+and explicit reuse of GitHub CLI credentials via `--use-gh`. See [GitHub connection](GITHUB_APP.md).
+Without either option, `gh auth login` does not populate the environment-token mode.
 You can select other variable names with `--key-env`, `--github-key-env` and
 `--approval-key-env`. Never pass token values as command-line options.
 

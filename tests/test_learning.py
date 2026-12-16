@@ -531,10 +531,127 @@ def test_proposer_cannot_make_baseline_depend_on_later_evidence(seeded):
             else:
                 result['text'] = json.dumps({'summary': 'missed', 'findings': []})
             return result
-    result = run(store, dataset, RestoreAsCandidate(profile))
+    # Requalification needs fresh held-out inputs/groups; keep the original dev
+    # evidence so this test still exercises reintroduction of an active baseline.
+    members = []
+    for member, feedback, episode in store.cases(dataset):
+        if member.split == 'dev':
+            members.append(member)
+            continue
+        contents = {p: text + '# fresh cohort\n' for p, text in json.loads(episode.input.contents_json).items()}
+        fresh_input = ReviewInput(contents_json=canonical_object(json.dumps(contents)), diff=episode.input.diff + '\n+fresh cohort')
+        fresh_episode = episode.model_copy(update={'revision': 'fresh-' + episode.revision, 'input': fresh_input})
+        episode_id = store.record_episode(fresh_episode)
+        fresh_feedback = feedback.model_copy(update={'episode_id': episode_id, 'group': 'fresh-' + feedback.group})
+        members.append(Membership(feedback_id=store.feedback(fresh_feedback), split=member.split))
+    fresh_dataset = store.dataset(Dataset(name='fresh-release', cases=tuple(members)))
+    result = run(store, fresh_dataset, RestoreAsCandidate(profile))
     assert result['decision'] == 'inconclusive'
     assert result['archive'][0]['reason'] == 'Invalid proposal.'
     candidates = [json.loads(r[0]) for r in store.db.execute("SELECT payload FROM objects WHERE kind='candidate'")]
     assert all(c['policy'] != first['incumbent'] for c in candidates)
     store.retract(store.cases(dataset)[0][0].feedback_id, operator='test', reason='corrected')
     assert digest(store.policy()) == first['incumbent']
+
+
+@pytest.mark.parametrize('source,line', [('', 1), ('value\vhidden\u2028text\n', 2)])
+def test_feedback_rejects_nonexistent_git_line(seeded, source, line):
+    store, profile, _ = seeded
+    episode = Episode(repository='demo/fixture', revision='git-lines', policy_hash=store.config()['active'],
+                      profile_hash=digest(profile), input=ReviewInput(contents_json=canonical_object(json.dumps({'src/app.py': source})), diff='+fixture'),
+                      reviews=(Review(summary='fixture'), Review(summary='fixture')), evidence_class='scripted_demo')
+    episode_id = store.record_episode(episode)
+    with pytest.raises(LearningError):
+        store.feedback(Feedback(episode_id=episode_id, group='git-line-case', labels=(Label(path='src/app.py', line=line, severity='high'),),
+                                source='scripted_demo', source_ref='fixture', consent=True, operator='test'))
+
+
+def test_pareto_search_retains_complementary_behaviors():
+    from harness4.learning.engine import pareto_frontier
+    a = {'name': 'a', 'scores': [True, False, True]}
+    b = {'name': 'b', 'scores': [False, True, True]}
+    dominated = {'name': 'old', 'scores': [False, False, True]}
+    assert pareto_frontier([a, b, dominated]) == [a, b]
+    combined = {'name': 'combined', 'scores': [True, True, True]}
+    assert pareto_frontier([a, b, combined]) == [combined]
+
+
+def test_recursive_proposals_use_parent_failures_and_preserve_lineage(seeded):
+    store, profile, dataset = seeded
+    class Recursive(Spy):
+        def __init__(self, profile):
+            super().__init__(profile)
+            self.proposals = []
+        async def __call__(self, system, payload):
+            if 'development' in payload:
+                self.proposals.append(payload)
+                if len(self.proposals) == 2:
+                    assert payload['parent_checklist'].startswith('Preserve None')
+                    assert all(case['passed'] for case in payload['development'])
+                    assert payload['development'][0]['actual_reviews'][0]['findings']
+                answer = {'checklist': f'Preserve None; reusable rule version {len(self.proposals)}.',
+                          'hypothesis': 'Build on the selected parent.',
+                          'evidence_refs': [x['evidence_id'] for x in payload['development']]}
+                return {'text': json.dumps(answer), 'revision': profile.revision, 'usage': UsageSummary(input_tokens=20, output_tokens=20)}
+            return await super().__call__(system, payload)
+    backend = Recursive(profile)
+    result = run(store, dataset, backend, Protocol(max_candidates=2, max_calls=100))
+    assert result['decision'] == 'eligible' and result['optimizer'] == 'pareto-reflection-v2'
+    records = [json.loads(r[0]) for r in store.db.execute("SELECT payload FROM objects WHERE kind='candidate'")]
+    first = next(r for r in records if r['parent'] == result['incumbent'])
+    second = next(r for r in records if r['parent'] == first['policy'])
+    assert second['patch']['base_policy_hash'] == first['policy']
+    assert second['patch']['optimizer_ref'] == 'pareto-reflection-v2'
+    assert all(f'example_{i}.py' not in encode(backend.proposals) for i in range(2, 6))
+
+
+def test_duplicate_checklists_do_not_repeat_development_rollouts(seeded):
+    store, profile, dataset = seeded
+    result = run(store, dataset, ScriptedBackend(profile), Protocol(max_candidates=3, max_calls=100))
+    assert result['decision'] == 'eligible'
+    assert result['budget']['attempted_calls'] == 27
+    assert len([x for x in result['archive'] if 'rejected' in x]) == 2
+    assert len([x for x in result['archive'] if 'policy' in x]) == 1
+
+
+def test_learning_plan_is_read_only_and_reserves_complete_calls(seeded):
+    from harness4.learning.engine import plan_cycle
+    store, _, dataset = seeded
+    before = store.db.execute('SELECT count(*) FROM consumed').fetchone()[0]
+    plan = plan_cycle(store, dataset, Protocol(max_candidates=3, max_calls=100))
+    assert plan['status'] == 'ready' and plan['planned_calls'] == 35
+    assert store.db.execute('SELECT count(*) FROM consumed').fetchone()[0] == before
+    assert store.db.execute('SELECT count(*) FROM cycles').fetchone()[0] == 0
+    blocked = plan_cycle(store, dataset, Protocol(max_candidates=3, max_calls=10))
+    assert blocked['status'] == 'blocked'
+
+
+def test_consumed_cohort_is_blocked_before_any_inference(seeded):
+    from harness4.learning.engine import plan_cycle
+    store, profile, dataset = seeded
+    first = run(store, dataset)
+    assert first['decision'] == 'eligible'
+    before = store.db.execute('SELECT count(*) FROM consumed').fetchone()[0]
+    plan = plan_cycle(store, dataset, Protocol(max_candidates=1, max_calls=100))
+    assert plan['status'] == 'blocked' and plan['fresh_release_cohort'] is False
+    spy = Spy(profile)
+    repeated = run(store, dataset, spy)
+    assert repeated['decision'] == 'inconclusive' and 'already consumed' in repeated['reason']
+    assert not spy.calls and repeated['budget']['attempted_calls'] == 0
+    assert store.db.execute('SELECT count(*) FROM consumed').fetchone()[0] == before
+    assert store.report(repeated['report_id'])['budget']['attempted_calls'] == 0
+
+
+def test_cohort_freshness_detects_reused_groups_even_for_new_inputs(seeded):
+    store, _, dataset = seeded
+    assert store.fresh_cohort(dataset)
+    identity = 'group:' + next(f.group for m, f, _ in store.cases(dataset) if m.split == 'target')
+    store.db.execute('INSERT INTO consumed VALUES(?,?)', (identity, 'another-cycle'))
+    assert not store.fresh_cohort(dataset)
+
+
+def test_cohort_freshness_detects_reused_input_without_matching_group(seeded):
+    store, _, dataset = seeded
+    identity = 'input:' + digest(next(e.input for m, _, e in store.cases(dataset) if m.split == 'target'))
+    store.db.execute('INSERT INTO consumed VALUES(?,?)', (identity, 'another-cycle'))
+    assert not store.fresh_cohort(dataset)

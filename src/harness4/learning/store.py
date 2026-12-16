@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from ..adapters.sqlite_state import SQLiteState, _private_file
 from ..contracts import PolicyBundle, digest, text_digest
+from ..ship import source_line_count
 from .contracts import Profile, Episode, Feedback, Dataset, baseline, label_keys
 
 
@@ -148,7 +149,7 @@ class LearningStore:
             raise LearningError('Scripted feedback cannot enter production.')
         contents = json.loads(episode.input.contents_json)
         if len(label_keys(item.labels)) != len(item.labels) or any(
-                x.path not in contents or x.line > max(1, len(contents[x.path].splitlines())) for x in item.labels):
+                x.path not in contents or x.line > source_line_count(contents[x.path]) for x in item.labels):
             raise LearningError('Invalid or duplicate feedback finding location.')
         # A correction must explicitly retract the old label before replacement.
         for row in self.db.execute("SELECT id,payload FROM objects WHERE kind='feedback'"):
@@ -206,11 +207,19 @@ class LearningStore:
             self.audit('dataset', {'id': key, 'cases': len(ids)})
         return key
 
-    def consume(self, dataset_id, cycle):
+    def release_identities(self, dataset_id):
         identities = set()
         for member, feedback, episode in self.cases(dataset_id):
             if member.split != 'dev':
                 identities.update(('group:' + feedback.group, 'input:' + digest(episode.input)))
+        return identities
+
+    def fresh_cohort(self, dataset_id):
+        return not any(self.db.execute('SELECT 1 FROM consumed WHERE identity=?', (identity,)).fetchone()
+                       for identity in self.release_identities(dataset_id))
+
+    def consume(self, dataset_id, cycle):
+        identities = self.release_identities(dataset_id)
         with self.transaction():
             for identity in sorted(identities):
                 if self.db.execute('SELECT 1 FROM consumed WHERE identity=?', (identity,)).fetchone():

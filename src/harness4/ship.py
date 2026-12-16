@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from .contracts import ModelRef, Record, UsageSummary
+from .model_contracts import strict_object
 
 
 class Finding(Record):
@@ -86,7 +87,12 @@ array does not prove correctness. Do not emit markdown fences or extra keys.'''
 
 def parse_review(text: str, files: tuple[str, ...]) -> Review:
     # Pydantic's JSON path permits arrays for immutable tuple fields.
-    review = Review.model_validate_json(text)
+    review = Review.model_validate_json(json.dumps(strict_object(text)))
     if any(f.path not in files for f in review.findings):
         raise ValueError('review references a file outside the supplied change')
     return review
+
+
+def source_line_count(text: str) -> int:
+    """Git line numbers count LF, not Python's additional Unicode separators."""
+    return text.count('\n') + int(bool(text) and not text.endswith('\n'))

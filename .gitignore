@@ -17,3 +17,6 @@ ship-report.json
 /HANDOFF.md
 /AGENTS.local.md
 /.local-notes/
+
+# Operator signing keys belong outside reviewed checkouts
+*.pem

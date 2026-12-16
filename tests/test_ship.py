@@ -252,3 +252,28 @@ def test_version_exits_without_repository_or_credentials(capsys, monkeypatch):
     assert output.out.startswith('h4 ')
     assert 'must-not-be-disclosed' not in output.out
     assert not output.err
+
+
+@pytest.mark.parametrize('text', [
+    '{"summary":"a","summary":"b","findings":[]}',
+    '{"summary":"a","findings":[],"ignored":NaN}',
+])
+def test_review_rejects_ambiguous_json(text):
+    with pytest.raises(ValueError):
+        parse_review(text, ('app.py',))
+
+
+@pytest.mark.parametrize('text,count', [('', 0), ('x', 1), ('x\n', 1), ('x\ny', 2),
+                                        ('x\r\ny\r\n', 2), ('x\vy\fz\u2028end\n', 1)])
+def test_source_line_count_matches_git(text, count):
+    from harness4.ship import source_line_count
+    assert source_line_count(text) == count
+
+
+def test_cli_git_failure_has_redacted_actionable_phase(repo, capsys):
+    assert main(['ship', '--repo', str(repo), '--base', 'private-ref-canary']) == 2
+    output = capsys.readouterr().err
+    report = json.loads(output)
+    assert report['phase'] == 'git_diff'
+    assert 'committed revisions' in report['hint']
+    assert 'canary' not in output

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import harness4
 import sys
 
 import pytest
@@ -206,7 +207,7 @@ store=SQLiteState(sys.argv[1])
 asyncio.run(store.admit('w',TaskSpec(agent_id='a',goal='go',request_key='r'),'p'))
 os._exit(0)
 '''
-    env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parents[1]/'src')}
+    env={**os.environ,'PYTHONPATH':str(Path(harness4.__file__).resolve().parent.parent)}
     subprocess.run([sys.executable,'-c',script,str(directory)],env=env,check=True)
     with SQLiteState(directory) as state:
         task=run(state.admit('w',TaskSpec(agent_id='a',goal='go',request_key='r'),'changed-policy'))
@@ -359,7 +360,7 @@ store._db.execute('BEGIN IMMEDIATE')
 store._db.execute("UPDATE tasks SET snapshot='uncommitted-corruption'")
 os._exit(0)
 '''
-    env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parents[1]/'src')}
+    env={**os.environ,'PYTHONPATH':str(Path(harness4.__file__).resolve().parent.parent)}
     subprocess.run([sys.executable,'-c',script,str(directory)],env=env,check=True)
     with SQLiteState(directory) as state:
         assert run(state.load('w',original.task_id))==original

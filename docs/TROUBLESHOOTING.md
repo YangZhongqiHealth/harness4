@@ -20,6 +20,11 @@ The README uses a macOS/Linux shell. On Windows, activate with
 `.venv\Scripts\Activate.ps1` in PowerShell. Windows is not part of the CI matrix;
 WSL provides a Linux environment for the documented workflow.
 
+Local review errors include a redacted `phase` and `hint`. `git_diff` points to refs
+or unsupported inputs; `model_review` points to schema/path validation. Database
+failures report `STATE_UNAVAILABLE`; preserve state while checking disk space and
+permissions. Ctrl+C returns 130; uncertain writes still require reconciliation.
+
 ## Provider setup
 
 Supply an explicit model identifier and Chat Completions-compatible base URL. Remote
@@ -38,9 +43,13 @@ qualify the complete PR workflow. See [provider diagnostics](PROVIDERS.md).
 
 ## GitHub workflow
 
+Run `h4 preflight --policy /trusted/policy.json --model YOUR_MODEL --base-url https://YOUR_PROVIDER/v1`
+for aggregate, offline setup diagnostics. Add `--check-github --pr 42` to authorize
+read-only GitHub checks. See [setup and operations](OPERATIONS.md).
+
 | Status or failure | Next step |
 |---|---|
-| Authentication or repository access fails | `gh auth login` does not populate `H4_GITHUB_TOKEN`. Check the named environment variable and repository-scoped user-token permissions. |
+| Authentication or repository access fails | Choose `--use-gh` to reuse gh login, `--github-app-config` for an App, or explicitly populate `H4_GITHUB_TOKEN`. Check the named environment variable and repository-scoped user-token permissions. |
 | Protected/unsupported paths | Inspect the operator policy and the supported PR types. The example protects tests, workflows, security and auth code; a PR touching them needs human handling. |
 | `waiting_checks` | Confirm the exact head SHA, check-run names and App IDs. Resume with the same policy and state directory after CI finishes. |
 | `needs_human` | Inspect findings, failed checks, mergeability and the repair budget. Rerunning does not fix unsupported CI failures or conflicts. |
@@ -50,6 +59,16 @@ qualify the complete PR workflow. See [provider diagnostics](PROVIDERS.md).
 
 The full [GitHub guide](GITHUB_WORKFLOW.md) defines permissions, polling bounds and
 recovery. A successful approval is revision-specific, not a guarantee of correctness.
+
+## Webhook service
+
+Use `h4 webhook inspect` to distinguish queued, running, blocked and stale jobs.
+A changed policy or worker profile fails closed; stop dispatch and inspect state
+before reconfiguration. `503` means capacity, lock, storage or concurrency needs
+attention; redeliver failed events after recovery. A duplicate delivery does not
+retry a blocked job. Reconcile uncertain writes in the existing journal before
+`h4 webhook retry`. Configured signed check-completion events can resume CI waits
+up to three times per revision; base pushes alone do not schedule new reviews. See [webhook operations](WEBHOOKS.md) for deployment and recovery.
 
 ## Learning
 

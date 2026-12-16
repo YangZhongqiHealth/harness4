@@ -18,7 +18,7 @@ from .adapters.sqlite_state import SQLiteState
 from .contracts import ActionReceipt, EffectIntent, Event, Record, TaskSpec, TaskStatus, digest, text_digest
 from .github import GitHub, GitHubFailure, segment
 from .model_contracts import strict_object
-from .ship import SYSTEM_PROMPT, parse_review
+from .ship import SYSTEM_PROMPT, parse_review, source_line_count
 
 
 class RequiredCheck(Record):
@@ -137,7 +137,7 @@ class WorkflowJournal:
         if kind in ('review', 'approve'):
             if kind == 'approve' and approver is None:
                 raise GitHubFailure('Approval reconciliation requires the original approver credential.')
-            actor = await (approver if kind == 'approve' else api).request('GET', '/user')
+            actor = await (approver if kind == 'approve' else api).actor()
             expected = ('APPROVED', 'DISMISSED') if kind == 'approve' else ('COMMENTED',)
             reviews = await api.pages(f'pulls/{self.number}/reviews')
             matches = [r for r in reviews if r.get('body') == body['body'] and
@@ -168,7 +168,7 @@ class WorkflowJournal:
         elif kind == 'dismiss':
             if approver is None:
                 raise GitHubFailure('Dismissal reconciliation requires the original approver credential.')
-            actor = await approver.request('GET', '/user')
+            actor = await approver.actor()
             review = await api.api('GET', f'pulls/{self.number}/reviews/{int(body["review_id"])}')
             if (review.get('commit_id') == head and review.get('state') == 'DISMISSED'
                     and review.get('user', {}).get('id') == actor['id']):
@@ -323,15 +323,16 @@ async def approval_protection(api, policy):
 
 async def run_workflow(api: GitHub, policy: GitHubPolicy, number: int, model, journal: WorkflowJournal,
                        *, write=False, approve=False, approver: GitHub | None = None,
-                       check_polls=1, poll_seconds=15, reconcile=False, review_prompt=SYSTEM_PROMPT, observer=None):
+                       check_polls=1, poll_seconds=15, reconcile=False, review_prompt=SYSTEM_PROMPT, observer=None,
+                       expected_revision=None):
     if api.repo != policy.repository or number < 1 or not 1 <= check_polls <= 40 or not 0 <= poll_seconds <= 60:
         raise ValueError('Invalid workflow scope or polling bounds.')
     if approve and (not write or not policy.allow_approval or approver is None or approver.repo != api.repo):
         raise GitHubFailure('Approval requires write opt-in, trusted policy and a separate approval credential.')
     if approve:
         # User-token CLI deployment: separate principals, including PR author check below.
-        writer = await api.request('GET', '/user')
-        reviewer = await approver.request('GET', '/user')
+        writer = await api.actor()
+        reviewer = await approver.actor()
         await approval_protection(api, policy)
         if writer['id'] == reviewer['id']:
             raise GitHubFailure('Writer and approver must be different GitHub users.')
@@ -342,18 +343,20 @@ async def run_workflow(api: GitHub, policy: GitHubPolicy, number: int, model, jo
     for _ in range(policy.max_repair_rounds + 1):
         pr = await snapshot(api, policy, number)
         head = pr['head']['sha']
+        if _ == 0 and expected_revision is not None and (head, pr['base']['sha']) != tuple(expected_revision):
+            return {'status': 'stale', 'approved': False, 'reports': []}
         if approve and reviewer['id'] == pr['user']['id']:
             raise GitHubFailure('PR author cannot approve their own PR.')
         files, contents = await context(api, policy, number, pr)
         payload = {'base_sha': pr['base']['sha'], 'head_sha': head, 'files': files, 'contents': contents}
         review = parse_review(json.dumps(strict_object(await model(review_prompt, payload))), tuple(contents))
         for finding in review.findings:
-            if finding.line > max(1, len(contents[finding.path].splitlines())):
+            if finding.line > source_line_count(contents[finding.path]):
                 raise GitHubFailure('Review finding is outside the source file.')
         # Independent second pass has no first-pass conclusions in its input.
         verification = parse_review(json.dumps(strict_object(await model(review_prompt + '\nPerform an independent second review.', payload))), tuple(contents))
         for finding in verification.findings:
-            if finding.line > max(1, len(contents[finding.path].splitlines())):
+            if finding.line > source_line_count(contents[finding.path]):
                 raise GitHubFailure('Verification finding is outside the source file.')
         findings = tuple(dict.fromkeys((*review.findings, *verification.findings)))
         if len(findings) > 40 or sum(len(f.title) + len(f.explanation) + len(f.path) for f in findings) > 20_000:

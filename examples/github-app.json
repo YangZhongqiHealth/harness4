@@ -1,0 +1,4 @@
+{
+  "issuer": "YOUR_APP_CLIENT_ID",
+  "private_key_file": "/trusted/keys/harness4.pem"
+}

@@ -8,7 +8,7 @@ reversible improvements to review guidance. Current capabilities are listed in
 |---|---|---|
 | 1 | Qualify live providers and real PR workflows | Publish exact configurations, reproducible runs, costs and failure/recovery cases on opt-in test repositories. |
 | 2 | Measure review quality and learning | Independently label cases; compare frozen baseline and candidate on fresh data; report uncertainty, false positives and regressions. |
-| 3 | Improve GitHub onboarding | App installation, scoped credentials and webhook handling with signature verification, replay protection and durable event deduplication. |
+| 3 | Improve GitHub onboarding | Qualify the implemented signed webhook queue/worker; qualify scoped App credentials and bounded CI-completion resumption, then add hosted installation UX and base-push handling. |
 | 4 | Verify findings independently | Test findings against relevant context and independent evidence; measure precision and missed defects. |
 | 5 | Expand repair coverage | Isolated execution for CI failures, conflicts and review feedback, with credentials separated from PR code and adversarial isolation tests. |
 | 6 | Prepare reproducible releases | Fresh-machine setup, package publication, upgrade/recovery instructions and a supported provider matrix. |
@@ -16,8 +16,9 @@ reversible improvements to review guidance. Current capabilities are listed in
 ## Dependencies and boundaries
 
 Live qualification and quality measurement can proceed with the current CLI.
-Webhook automation needs authenticated ingress and durable event handling before
-unattended writes. CI-log diagnosis and executable repairs require an isolated runner
+Signed ingress and durable event handling are implemented for the single-host
+App/gh/user-token deployments; see [webhook operations](WEBHOOKS.md). Live qualification,
+hosted installation UX and base-change resumption remain pending. CI-log diagnosis and executable repairs require an isolated runner
 and trusted tool authorization first. Fork support needs a separate credential and
 repository trust model.
 

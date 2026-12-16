@@ -21,6 +21,17 @@ Use a trusted installed package and trusted policy when reviewing an untrusted P
 The bundled Actions example installs the base branch and uses no secrets. Never
 execute PR-controlled code in a job with write permissions or model credentials.
 
+The optional [webhook service](docs/WEBHOOKS.md) validates raw-body HMAC-SHA256
+and persists delivery/revision deduplication. Keep its secret in the ingress process
+and model/GitHub credentials in the worker. Use an HTTPS proxy with request/header
+limits; the receiver binds loopback only. Queue policy and worker authority are
+pinned, and interrupted jobs require inspection and explicit retry. These processes
+trust their local OS owner and do not isolate credentials from that same user.
+GitHub App tokens are repository-scoped, short-lived and kept in memory. App signing
+keys must be private regular files. Public-ingress and live-installation qualification
+remain pending. CI completion can resume only known waits, with a per-revision cap;
+uncertain writes still require reconciliation.
+
 For vulnerabilities, use GitHub's private vulnerability reporting if enabled on the
 published repository. If unavailable, open a minimal issue asking for a private
 contact without exploit details, private code or secrets. Only the current alpha is

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from .adapters.sqlite_state import SQLiteState, StoreFailure
 from .contracts import digest
-from .github import GitHub, GitHubFailure
+from .github import GitHub, GitHubCLI, GitHubFailure
 from .github_workflow import GitHubPolicy, WorkflowJournal, run_workflow
 from .model_contracts import strict_object
 from .provider import complete
@@ -15,8 +15,23 @@ from .learning.contracts import Episode, github_input, review_system
 from .learning.provider import LiveBackend
 
 
+def client(args, repository, *, approval=False, allow_repair=False):
+    config = getattr(args, 'approval_app_config' if approval else 'github_app_config', None)
+    if config and not approval and getattr(args, 'use_gh', False):
+        raise ValueError('Choose App config or gh authentication, not both.')
+    if config:
+        from .github_app import GitHubApp, load_app_config
+        return GitHubApp(repository, load_app_config(config), write=args.write,
+                         approval=approval, protection=args.approve, repair=allow_repair)
+    if not approval and getattr(args, 'use_gh', False):
+        return GitHubCLI(repository)
+    return GitHub(repository, key_env=args.approval_key_env if approval else args.github_key_env)
+
+
 async def execute(args):
     policy = GitHubPolicy.model_validate_json(json.dumps(strict_object(args.policy.read_text())))
+    if getattr(args, 'expected_policy_digest', digest(policy)) != digest(policy):
+        raise ValueError('Worker policy changed after queue admission.')
     calls = []
     learning_backend = None
 
@@ -56,11 +71,12 @@ async def execute(args):
                             Review.model_validate_json(encode(current['review'])),
                             Review.model_validate_json(encode(current['verification'])))))
             try:
-                report = await run_workflow(GitHub(policy.repository, key_env=args.github_key_env),
+                report = await run_workflow(client(args, policy.repository, allow_repair=policy.allow_repair),
                     policy, args.pr, model, journal, write=args.write, approve=args.approve,
-                    approver=GitHub(policy.repository, key_env=args.approval_key_env) if args.approve else None,
+                    approver=client(args, policy.repository, approval=True) if args.approve else None,
                     check_polls=args.check_polls, poll_seconds=args.poll_seconds, reconcile=args.reconcile,
-                    review_prompt=review_prompt, observer=observer)
+                    review_prompt=review_prompt, observer=observer,
+                    expected_revision=getattr(args, 'expected_revision', None))
                 report['model_calls'] = calls
                 report['policy_digest'] = digest(policy)
                 artifact = await state.put_artifact(policy.repository, json.dumps(report).encode(), 'application/json')
